@@ -17,6 +17,12 @@ START → researcher → writer → checker ─┬─ approved, or 2 corrections
                        └── rejected ───┘
 ```
 
+## Documents
+
+- [Presentation slides (PDF)](docs/presentation.pdf)
+- [Synthesis report (PDF)](docs/report.pdf), built from [docs/report.md](docs/report.md) with
+  `pandoc report.md -o report.pdf --pdf-engine=xelatex` (run inside `docs/`)
+
 ## Requirements
 
 - Python 3.10 or newer
