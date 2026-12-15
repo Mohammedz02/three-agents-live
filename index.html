@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Three agents, live</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* ---------- Colours: one per agent, plus neutral tones for light and dark mode ---------- */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #04140d);
+  --ink: light-dark(#0b1a13, #eef7f1);
+  --soft: light-dark(#5b6660, #a9bab0);
+  --line: light-dark(#dde9e2, #23483a);
+  --card: light-dark(#fff, #0b2419);
+  --code: light-dark(#f4f8f6, #071b12);
+  --sh: 0 6px 20px light-dark(#0b4a3318, #0006);
+  --researcher: #2f7df6;
+  --writer: #e07b00;
+  --checker: #8b45e0;
+  --run: #6f8a7d;          /* run(): the code that creates the shared state */
+  --ok: #0a9d6b;
+  --bad: #d93a4f;
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif; overflow-x: clip; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { line-height: 1.15; }
+h2 { font-size: 20px; margin-bottom: 10px; }
+.band { padding: 22px max(5vw, 16px); }
+.in { max-width: 1240px; margin: auto; }
+button, select, textarea, summary { font: inherit; }
+button, summary, select, label { cursor: pointer; }
+:focus-visible { outline: 3px solid #00a08c; outline-offset: 3px; }
+pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; background: var(--code); border-radius: 8px; padding: 10px 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+code { font: .9em ui-monospace, Consolas, monospace; background: var(--code); border-radius: 4px; padding: 0 4px; }
+
+/* ---------- Header: question and run controls ---------- */
+header { background: linear-gradient(120deg, #14c98a, #4fe3a8); color: #04140d; }
+header .in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 18px 40px; align-items: center; }
+h1 { font-size: clamp(28px, 4vw, 44px); letter-spacing: -.02em; }
+#model { margin-top: 6px; }
+textarea { width: 100%; display: block; border: 0; border-radius: 14px; padding: 14px 18px; background: #ffffffd9; color: #04140d; font-size: 17px; resize: vertical; min-height: 80px; }
+#ctl { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 12px; }
+#ctl button, select { min-height: 44px; border-radius: 999px; border: 0; padding: 8px 22px; font-weight: 700; background: #04140d; color: #fff; }
+#ctl button:disabled { opacity: .45; cursor: default; }
+select { background: #ffffffb8; color: #04140d; font-weight: 600; max-width: 100%; }
+label { display: flex; gap: 8px; align-items: center; font-weight: 600; min-height: 44px; }
+input { width: 20px; height: 20px; accent-color: #04140d; }
+
+/* ---------- Diagram: stays pinned to the top while the steps scroll under it ---------- */
+#top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding-block: 12px; box-shadow: 0 1px 0 var(--line); }
+#team { display: grid; grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr) 56px minmax(0, 1fr); }
+#researcher { --c: var(--researcher); }
+#writer { --c: var(--writer); }
+#checker { --c: var(--checker); }
+.ag { background: var(--card); border: 2px solid color-mix(in srgb, var(--c) 30%, transparent); border-radius: 14px; padding: 10px 14px; transition: transform .3s, background .3s, border-color .3s; }
+.ag h3 { font-size: clamp(15px, 2vw, 19px); color: var(--c); }
+.ag p { font-size: 13px; color: var(--soft); }
+.ag.on { background: color-mix(in srgb, var(--c) 14%, var(--bg)); border-color: var(--c); transform: translateY(-3px); box-shadow: var(--sh); }  /* agent now working */
+.ag.no { border-color: var(--bad); }                                                                                                   /* rejected or sabotaged */
+.bd { display: block; margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--c); animation: pulse 1.2s ease-in-out infinite; }  /* "calling web_search"... */
+.bd:empty { display: none; }
+/* Arrows between agents; .fly sends a dot along the arrow during a hand-over */
+.ar { align-self: center; height: 2px; margin: 0 6px; background: var(--line); position: relative; }
+.ar::after { content: ""; position: absolute; right: -1px; top: 50%; width: 8px; height: 8px; border: solid var(--line); border-width: 2px 2px 0 0; transform: translateY(-50%) rotate(45deg); }
+.ar.fly { background: var(--c); height: 3px; }
+.ar.fly::after { border-color: var(--c); }
+.ar.fly::before { content: ""; position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%; background: var(--c); transform: translate(-50%, -50%); animation: fly 1s ease-in-out infinite; }
+/* The loop from the Checker back to the Writer */
+#back { grid-column: 3/6; margin: 2px 16.6% 0; height: 22px; border: 2px solid var(--line); border-top: 0; border-radius: 0 0 14px 14px; text-align: center; font-size: 12px; line-height: 18px; color: var(--soft); }
+#back.on { border-color: var(--bad); color: var(--bad); }
+#back.fly { border-color: var(--bad); color: var(--bad); font-weight: 700; animation: blink .9s ease-in-out infinite; }
+/* One sentence explaining the current step, and the step controls */
+#line { display: flex; gap: 12px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+#status { flex: 1 1 420px; padding: 8px 14px; border-radius: 10px; border-left: 5px solid var(--c, var(--line)); background: color-mix(in srgb, var(--c, var(--run)) 8%, var(--bg)); font-size: 15px; }
+#status .who { font-weight: 700; color: var(--c); margin-right: 6px; }
+#status.anim { animation: pop .35s ease-out; }
+#bar { display: flex; gap: 8px; align-items: center; }
+#bar button { min-height: 40px; border-radius: 999px; border: 0; padding: 4px 16px; font-weight: 700; background: #04140d; color: #fff; }
+#bar #next { background: #00a08c; }
+#bar button:disabled { opacity: .3; cursor: default; }
+#count { font: 600 14px ui-monospace, monospace; min-width: 110px; text-align: center; color: var(--soft); }
+
+/* ---------- Steps: one box per event, tinted with the colour of its agent ---------- */
+#work { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.ev { --c: var(--run); border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 6%, var(--bg)); border-radius: 10px; padding: 8px 14px; margin-bottom: 8px; overflow-wrap: anywhere; scroll-margin-top: calc(var(--th, 0px) + 12px); scroll-margin-bottom: 12px; }
+.ev.a-researcher { --c: var(--researcher); }
+.ev.a-writer { --c: var(--writer); }
+.ev.a-checker { --c: var(--checker); }
+.ev > summary { font-weight: 600; font-size: 15px; }
+.ev > summary .who { color: var(--c); font-weight: 700; }
+.ev > summary .n { float: right; font: 12px ui-monospace, monospace; color: var(--soft); }
+.ev.cur { background: color-mix(in srgb, var(--c) 14%, var(--bg)); box-shadow: 0 0 0 2px var(--c); animation: pop .35s ease-out; }  /* current step */
+.ev .body { margin-top: 6px; }
+.yes { color: var(--ok); }
+.nope { color: var(--bad); }
+
+/* ---------- Side column: final note and shared state ---------- */
+.side { position: sticky; top: calc(var(--th, 0px) + 12px); max-height: calc(100vh - var(--th, 0px) - 24px); overflow-y: auto; }
+#report { border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; background: var(--card); box-shadow: var(--sh); overflow-wrap: anywhere; }
+#chip { display: inline-block; border-radius: 999px; padding: 3px 14px; font-weight: 700; color: #fff; background: var(--ok); margin-bottom: 10px; }
+#chip.no { background: var(--bad); }
+.md > * { margin: 0 0 8px; }
+.md h3 { font-size: 17px; }
+.md ul { padding-left: 20px; }
+.md a { color: inherit; }
+#stbox { border-radius: 12px; padding: 14px; background: var(--card); box-shadow: var(--sh); margin-bottom: 12px; }
+#stbox > p { font-size: 13px; color: var(--soft); margin-bottom: 10px; }
+/* One row per state key. --c = agent that last wrote it, --rc = agent reading it now */
+.row { --c: var(--run); border-left: 4px solid var(--c); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; background: var(--code); }
+.row .k { font: 700 14px ui-monospace, monospace; }
+.row .by { font: 500 12px system-ui, sans-serif; color: var(--c); margin-left: 8px; }
+.row .tag { font: 700 12px system-ui, sans-serif; margin-left: 8px; color: var(--c); }
+.row.chg { background: color-mix(in srgb, var(--c) 16%, var(--bg)); animation: flash 1.2s ease-out; }  /* written in this step */
+.row.rd { box-shadow: inset 0 0 0 1px var(--rc); }                                                     /* read by the agent now working */
+.row.rd .read { color: var(--rc); }
+.v { font: 12.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow-y: auto; margin-top: 2px; }
+.old { text-decoration: line-through; opacity: .55; }
+.new { font-weight: 700; }
+details.box { border-radius: 12px; padding: 10px 14px; background: var(--card); box-shadow: var(--sh); }
+details.box > summary { font-weight: 600; font-size: 14px; }
+
+/* ---------- Animations ---------- */
+@keyframes pop { from { opacity: .3; } }
+@keyframes pulse { 50% { opacity: .45; } }
+@keyframes fly { from { left: 0; } to { left: 100%; } }
+@keyframes blink { 50% { opacity: .4; } }
+@keyframes flash { from { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 50%, transparent); } to { box-shadow: none; } }
+
+/* ---------- Small screens and reduced motion ---------- */
+@media (max-width: 800px) {
+  header .in, #work { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+  #team { grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 14px minmax(0, 1fr); }
+  .ar { margin: 0 2px; }
+  .ag { padding: 8px; }
+  .ag p { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="band"><div class="in">
+  <div><h1>Three agents, live</h1><p id="model">Connecting…</p></div>
+  <form id="form">
+    <textarea id="q" aria-label="Your question" required minlength="5" maxlength="1000">I have a 24 GB graphics card. Can I run Llama 3.1 8B or 70B on it, and with how much context?</textarea>
+    <div id="ctl">
+      <button id="run">Run the agents</button>
+      <button type="button" id="stop" hidden>Stop</button>
+      <label><input type="checkbox" id="plant">Plant an error in the first draft</label>
+      <label><input type="checkbox" id="step" checked>Step by step</label>
+      <select id="runs" aria-label="Replay a recording" hidden></select>
+    </div>
+  </form>
+</div></header>
+
+<section class="band" id="top"><div class="in">
+  <div id="team">
+    <div class="ag" id="researcher"><h3>Researcher</h3><p>Web search</p><span class="bd"></span></div>
+    <div class="ar" id="ar1"></div>
+    <div class="ag" id="writer"><h3>Writer</h3><p>No tools</p><span class="bd"></span></div>
+    <div class="ar" id="ar2"></div>
+    <div class="ag" id="checker"><h3>Checker</h3><p>Python and web</p><span class="bd"></span></div>
+    <div id="back">sent back</div>
+  </div>
+  <div id="line">
+    <div id="status" role="status">Ready. Run the agents or replay a recording, then press Next (or →) to go one step at a time.</div>
+    <div id="bar">
+      <button type="button" id="prev" disabled>Back</button>
+      <span id="count">0 / 0</span>
+      <button type="button" id="next" disabled>Next</button>
+      <button type="button" id="play" disabled>Play</button>
+    </div>
+  </div>
+</div></section>
+
+<main><section class="band"><div class="in" id="work">
+  <div><h2>Steps</h2><div id="feed"></div></div>
+  <div class="side">
+    <div id="report" hidden><span id="chip"></span><div class="md" id="note"></div></div>
+    <div id="stbox">
+      <h2>Shared state</h2>
+      <p>The one object the three agents share. A tinted row changed in this step (old → new). An outlined row is read by the agent now working.</p>
+      <div id="st"><p class="v">Empty until the run starts.</p></div>
+    </div>
+    <details class="box"><summary>Raw JSON</summary><pre id="state">{}</pre></details>
+  </div>
+</div></section></main>
+
+<script>
+{
+// ===================== Helpers =====================
+
+const $ = id => document.getElementById(id);
+const names = { researcher: 'Researcher', writer: 'Writer', checker: 'Checker', run: 'run()' };
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const code = s => `<code>${esc(s)}</code>`;
+
+// Model text is escaped first, then a few Markdown marks (links, bold, code) are turned into tags.
+const inline = s => esc(s)
+  .replace(/\[([^\]]+)\]\((https?:[^\s)]+)\)|(https?:\/\/[^\s<)\]]+)/g,
+    (m, text, url, bare) => `<a target="_blank" rel="noopener noreferrer" href="${url || bare}">${text || bare}</a>`)
+  .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+  .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+// Minimal Markdown: bullet lists, headings and paragraphs.
+function md(s) {
+  let out = '', list = false;
+  for (const line of String(s).split('\n')) {
+    const bullet = line.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/), heading = line.match(/^#+\s+(.*)/);
+    if (!bullet && list) { out += '</ul>'; list = false; }
+    if (bullet) {
+      if (!list) { out += '<ul>'; list = true; }
+      out += `<li>${inline(bullet[1])}</li>`;
+    } else if (heading) out += `<h3>${inline(heading[1])}</h3>`;
+    else if (line.trim()) out += `<p>${inline(line)}</p>`;
+  }
+  return out + (list ? '</ul>' : '');
+}
+
+// Short preview of a state value.
+const fmt = (v, max = 180) =>
+  v === undefined ? '(not set)'
+  : typeof v !== 'string' ? JSON.stringify(v)
+  : v === '' ? '"" (empty)'
+  : v.length > max ? v.slice(0, max) + `… (${v.length} chars)` : v;
+
+// ===================== Shared state model =====================
+
+const KEYS = ['question', 'facts', 'draft', 'feedback', 'approved', 'revisions'];
+// Which state keys each node reads: mirrors researcher(), writer() and checker() in agents.py.
+const READS = {
+  researcher: () => ['question'],
+  writer: revision => revision ? ['question', 'facts', 'draft', 'feedback', 'revisions'] : ['question', 'facts', 'feedback', 'revisions'],
+  checker: () => ['question', 'facts', 'draft'],
+};
+
+let token = 0;          // bumps on every new run, so an old stream stops drawing
+let abort = null;       // cancels the running /ask request
+let ended = false;      // a report or error event has arrived
+let live = false;       // a run is still streaming events
+let timer = null;       // the Play interval
+let evs = [];           // every event received so far
+let pos = 0;            // how many of them are shown
+let cur = {};           // the shared state as of the shown step
+let owner = {};         // key -> agent that last wrote it
+let reads = [];         // keys the current agent reads
+let reader = '';        // the current agent
+
+const stepping = () => $('step').checked;
+
+// Keep the --th CSS variable equal to the pinned diagram's height, so content scrolls below it.
+new ResizeObserver(() => document.documentElement.style.setProperty('--th', $('top').offsetHeight + 'px')).observe($('top'));
+
+// ===================== Drawing =====================
+
+// Add one step box. The newest is open; every earlier one closes.
+function add(title, body, agent, i) {
+  for (const d of $('feed').querySelectorAll('.ev')) { d.open = false; d.classList.remove('cur'); }
+  const d = document.createElement('details');
+  d.className = `ev cur a-${agent || 'run'}`;
+  d.open = true;
+  d.innerHTML = `<summary><span class="n">${i + 1}</span>${agent ? `<span class="who">${names[agent]}</span> · ` : ''}${title}</summary>`
+    + (body ? `<div class="body">${body}</div>` : '');
+  $('feed').append(d);
+  if (stepping()) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// Highlight the agent now working in the diagram.
+function light(agent) {
+  for (const n of ['researcher', 'writer', 'checker']) $(n).className = 'ag' + (n === agent ? ' on' : '');
+}
+
+// Short activity label under an agent's name in the diagram.
+function badge(agent, text) {
+  if ($(agent)) $(agent).querySelector('.bd').textContent = text;
+}
+
+// Clear the one-step effects (moving dots, flashing loop, badges) before drawing the next step.
+function clearEffects() {
+  for (const id of ['ar1', 'ar2']) $(id).className = 'ar';
+  if ($('back').className === 'fly') $('back').className = '';
+  document.querySelectorAll('.bd').forEach(b => b.textContent = '');
+}
+
+// The sentence under the diagram that explains the current step.
+function say(agent, html, i) {
+  const s = $('status');
+  s.style.setProperty('--c', `var(--${agent || 'run'})`);
+  const who = i === undefined ? '' : `Step ${i + 1}${agent ? ' · ' + names[agent] : ''}`;
+  s.innerHTML = `<span class="who">${who}</span>${html}`;
+  s.classList.remove('anim'); void s.offsetWidth; s.classList.add('anim');  // restart the animation
+}
+
+// One state row. `changed` maps each key written in this step to its old value.
+function row(key, changed) {
+  const isChanged = key in changed, by = owner[key] || 'run', isRead = reads.includes(key);
+  const value = isChanged
+    ? `<span class="old">${esc(fmt(changed[key], 80))}</span> → <span class="new">${esc(fmt(cur[key]))}</span>`
+    : esc(fmt(cur[key]));
+  return `<div class="row${isChanged ? ' chg' : ''}${isRead ? ' rd' : ''}" style="--c:var(--${by});--rc:var(--${reader || 'run'})">`
+    + `<span class="k">${key}</span><span class="by">set by ${names[by]}</span>`
+    + (isChanged ? '<span class="tag">changed</span>' : '')
+    + (isRead ? `<span class="tag read">read by ${names[reader]}</span>` : '')
+    + `<div class="v">${value}</div></div>`;
+}
+
+// Redraw the shared-state panel and scroll it to the first changed or read row.
+function renderState(changed) {
+  $('st').innerHTML = KEYS.filter(k => k in cur).map(k => row(k, changed)).join('');
+  const hit = $('st').querySelector('.chg,.rd'), side = document.querySelector('.side');
+  if (hit && getComputedStyle(side).position === 'sticky')
+    side.scrollTop += hit.getBoundingClientRect().top - side.getBoundingClientRect().top - 60;
+}
+
+// Explain the decision of route() in agents.py after the Checker has written its verdict.
+function route(s) {
+  if (s.approved) return `${code('route()')} sees ${code('approved = true')} → END. The note is final.`;
+  if (s.revisions >= 2) return `${code('route()')} sees ${code('approved = false')} and ${code('revisions = ' + s.revisions)}, the maximum → END, shown as not verified.`;
+  $('back').className = 'fly';
+  return `${code('route()')} sees ${code('approved = false')} and ${code('revisions = ' + s.revisions)} &lt; 2 → back to the Writer.`;
+}
+
+// Draw event number i. Each event type comes from emit() in agents.py.
+function show(e, i) {
+  const a = e.agent;
+  clearEffects();
+  const step = (title, body) => add(title, body, a, i);
+  const tell = html => say(a, html, i);
+
+  switch (e.type) {
+    case 'agent':  // a LangGraph node starts
+      light(a);
+      $('back').className = a === 'writer' && e.revision ? 'on' : '';
+      reader = a;
+      reads = READS[a](e.revision);
+      renderState({});
+      tell(`starts${e.revision ? ` (correction ${e.revision})` : ''}. LangGraph calls ${code(a + '(state)')}, which reads ${reads.map(code).join(', ')} from the shared state.`);
+      step(`starts${e.revision ? ` — correction ${e.revision}` : ''}`, '');
+      break;
+
+    case 'prompt':  // what the model receives
+      badge(a, 'building the prompt');
+      tell('builds the model input: a system prompt with its role, and a user message made from the state.');
+      step('prompt sent to the model', `<pre>${esc('SYSTEM\n' + e.system + '\n\nUSER\n' + e.user)}</pre>`);
+      break;
+
+    case 'thought':  // text the model writes before a tool call
+      badge(a, 'thinking');
+      tell('explains its next move before acting (reason → act → observe).');
+      step('thinks', `<div class="md">${md(e.text)}</div>`);
+      break;
+
+    case 'tool': {  // the model asks for a tool
+      badge(a, 'calling ' + e.name);
+      const arg = e.args.query || e.args.url || String(e.args.code || '').split('\n')[0];
+      tell(`asks for the tool ${code(e.name)}: ${code(arg.slice(0, 90))}. Python runs it in ${code('Toolbox.call()')}.`);
+      step(`calls ${esc(e.name)}`, `<pre>${esc(e.args.code || JSON.stringify(e.args, null, 2))}</pre>`);
+      break;
+    }
+
+    case 'result':  // the tool's answer goes back to the model
+      badge(a, 'reading the result');
+      tell(`receives the result of ${code(e.name)} (${e.text.length} characters). The model reads it on its next turn.`);
+      step(`result of ${esc(e.name)}`, `<pre>${esc(e.text)}</pre>`);
+      break;
+
+    case 'message': {  // an agent's finished output, for the next agent
+      const arrow = { researcher: 'ar1', writer: 'ar2' }[a];
+      if (arrow) { $(arrow).className = 'ar fly'; $(arrow).style.setProperty('--c', `var(--${a})`); }
+      badge(a, 'handing over');
+      tell(`finishes its output for the ${names[e.to]}. It travels through the shared state.`);
+      step(`output for the ${names[e.to]}`, `<div class="md">${md(e.text)}</div>`);
+      break;
+    }
+
+    case 'planted':  // "Plant an error" test
+      badge(a, 'error planted');
+      $(a).className = 'ag no';
+      tell('<b>Test:</b> a second prompt rewrote the draft with one wrong fact. Will the Checker catch it?');
+      step('<span class="nope">test: one error planted</span>', esc(e.text));
+      break;
+
+    case 'wait':  // rate limit, retry, key switch
+      badge(a, 'waiting');
+      tell(esc(e.text));
+      step('waiting', esc(e.text));
+      break;
+
+    case 'verdict':
+      badge(a, e.approved ? 'approved' : 'rejected');
+      if (!e.approved) $('checker').className = 'ag no';
+      tell(`calls ${code(`submit_verdict(approved=${e.approved})`)}. ${e.approved ? 'The note passes.' : 'Its feedback will go back to the Writer.'}`);
+      step(e.approved ? '<span class="yes">verdict: approved</span>' : '<span class="nope">verdict: rejected</span>', `<div class="md">${md(e.text)}</div>`);
+      break;
+
+    case 'state': {  // a node returned and LangGraph merged its update
+      const prev = cur, who = a || 'run', changed = {};
+      cur = e.state;
+      $('state').textContent = JSON.stringify(cur, null, 2);
+      for (const k of KEYS) {
+        if (JSON.stringify(prev[k]) !== JSON.stringify(cur[k])) { changed[k] = prev[k]; owner[k] = who; }
+      }
+      reads = [];
+      renderState(changed);
+      const keys = Object.keys(changed), diff = keys.map(k => row(k, changed)).join('') || 'Nothing changed.';
+      if (!a) {
+        tell(`${code('run()')} creates the shared state with ${keys.map(code).join(' and ')}.`);
+        step('shared state created', diff);
+      } else {
+        const decision = a === 'checker' ? route(cur) : '';
+        tell(`${code(a + '()')} returns, and LangGraph merges it into the shared state. Changed: ${keys.map(code).join(', ') || 'nothing'}.${decision ? ' ' + decision : ''}`);
+        step(`updates the shared state: ${keys.join(', ') || 'nothing'}`, diff + (decision ? `<p style="margin-top:6px">${decision}</p>` : ''));
+      }
+      break;
+    }
+
+    case 'error':
+      light('');
+      tell('The run stopped because of an error.');
+      step('<span class="nope">the run stopped</span>', esc(e.text));
+      break;
+
+    case 'report':  // END: the final note
+      light('');
+      $('back').className = '';
+      $('report').hidden = false;
+      $('chip').className = e.approved ? '' : 'no';
+      $('chip').textContent = e.approved ? 'Approved by the Checker' : 'Not verified';
+      $('note').innerHTML = md(e.text) + (e.approved ? '' : `<p><b>Open objections:</b></p>${md(e.feedback)}`);
+      tell(`End. ${code('state.draft')} becomes the final note: ${e.approved ? 'approved' : 'not verified'} after ${e.revisions} correction${e.revisions === 1 ? '' : 's'}, in ${Math.round(e.t)} s.`);
+      step('final note', `<div class="md">${md(e.text)}</div>`);
+      break;
+  }
+}
+
+// ===================== Stepping =====================
+
+function counter() {
+  $('count').textContent = `${pos} / ${evs.length}${live ? ' …' : ''}`;
+  $('prev').disabled = pos === 0;
+  $('next').disabled = pos >= evs.length;
+  $('play').disabled = !evs.length;
+  $('play').textContent = timer ? 'Pause' : 'Play';
+}
+
+function clearView() {
+  $('feed').innerHTML = '';
+  $('report').hidden = true;
+  $('state').textContent = '{}';
+  $('st').innerHTML = '';
+  $('back').className = '';
+  light('');
+  clearEffects();
+  cur = {}; owner = {}; reads = []; reader = ''; pos = 0;
+}
+
+// Show the first n events. Going back redraws from the start, which keeps the state panel exact.
+function go(n) {
+  n = Math.max(0, Math.min(n, evs.length));
+  if (n < pos) clearView();
+  while (pos < n) show(evs[pos], pos++);
+  counter();
+}
+
+function play(on) {
+  clearInterval(timer);
+  timer = on ? setInterval(() => {
+    if (pos < evs.length) go(pos + 1);
+    else if (!live) play(false);
+  }, 1400) : null;
+  counter();
+}
+
+// A new event arrived. In step mode it waits for Next; otherwise it is drawn at once.
+function push(e) {
+  evs.push(e);
+  if (e.type === 'report' || e.type === 'error') ended = true;
+  if (stepping() && !timer) counter();
+  else go(evs.length);
+}
+
+function busy(b) {
+  live = b;
+  $('run').disabled = b;
+  $('stop').hidden = !b;
+  $('runs').disabled = b;
+  counter();
+}
+
+function reset() {
+  play(false);
+  clearView();
+  evs = [];
+  ended = false;
+  busy(true);
+  if (stepping()) say('run', 'Events are arriving. Press Next (→) to go through them, or Play.');
+  return ++token;
+}
+
+// ===================== Server calls =====================
+
+// Run the agents: /ask streams one JSON event per line.
+$('form').onsubmit = async ev => {
+  ev.preventDefault();
+  const me = reset();
+  abort = new AbortController();
+  try {
+    const r = await fetch('/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: $('q').value, plant_error: $('plant').checked }),
+      signal: abort.signal,
+    });
+    if (!r.ok) throw Error('the server refused the question');
+    const stream = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await stream.read();
+      if (me !== token) return;
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      lines.filter(Boolean).forEach(line => push(JSON.parse(line)));
+    }
+    if (!ended) throw Error('the connection closed before the end');
+  } catch (e) {
+    if (me === token && !ended) push({ type: 'error', agent: '', text: e.message });
+  }
+  if (me === token) { busy(false); info(); }
+};
+
+$('stop').onclick = () => {
+  token++;
+  abort?.abort();
+  play(false);
+  light('');
+  busy(false);
+  say('run', 'Stopped.');
+};
+
+// Replay a saved run from runs/.
+$('runs').onchange = async () => {
+  const file = $('runs').value, label = $('runs').selectedOptions[0].text;
+  if (!file) return;
+  $('runs').value = '';
+  const me = reset();
+  try {
+    const r = await fetch('/runs/' + file);
+    if (!r.ok) throw Error('recording not found');
+    const list = await r.json();
+    if (me !== token) return;
+    $('q').value = list[0].state.question;
+    busy(false);
+    evs = list;
+    ended = true;
+    counter();
+    if (stepping()) say('run', `Recording of a real run, "${esc(label)}": ${list.length} steps. Press Next (→) to start.`);
+    else play(true);
+  } catch (e) {
+    if (me === token) { push({ type: 'error', agent: '', text: e.message }); busy(false); }
+  }
+};
+
+// Model name and the list of recordings.
+async function info() {
+  try {
+    const i = await (await fetch('/info')).json();
+    $('model').textContent = i.error || 'Model: ' + i.model;
+    $('runs').hidden = !i.runs.length;
+    $('runs').innerHTML = '<option value="">Replay a recording</option>'
+      + i.runs.map(r => `<option value="${esc(r.file)}">${esc(r.name)}</option>`).join('');
+  } catch {
+    $('model').textContent = 'The server is not running.';
+  }
+}
+
+// ===================== Controls =====================
+
+$('prev').onclick = () => { play(false); go(pos - 1); };
+$('next').onclick = () => { play(false); go(pos + 1); };
+$('play').onclick = () => play(!timer);
+$('step').onchange = () => { if (!stepping()) { play(false); go(evs.length); } };
+
+// Keyboard: ← and → step, space plays (not while typing).
+document.addEventListener('keydown', e => {
+  if (e.target.closest('textarea,input,select') || (e.key === ' ' && e.target.closest('button,summary')) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); $('next').click(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); $('prev').click(); }
+  else if (e.key === ' ' && evs.length) { e.preventDefault(); $('play').click(); }
+});
+
+info();
+}
+</script>
+</body>
+</html>
